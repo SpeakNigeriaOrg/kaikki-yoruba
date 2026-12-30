@@ -9,12 +9,18 @@ against Kaikki as a reference source).
 
 ## What this is, in plain terms
 
-[Kaikki](https://kaikki.org) is a project that extracts Wiktionary's
-dictionary content into clean, machine-readable data - instead of the raw
-wiki-markup Wiktionary pages are actually written in, Kaikki publishes one
-JSON object per dictionary entry, as a plain text file where each line is
-one entry (this format is called **JSONL** - "JSON Lines"). We use the
-slice of that data covering Yoruba words, currently 6,273 entries.
+Wiktionary pages are written in wiki markup.
+[wiktextract](https://github.com/tatuylonen/wiktextract) reads that markup and
+gives one JSON object per dictionary entry, in a text file with one entry per
+line (**JSONL**). Every Monday this repo downloads Wiktionary, runs wiktextract
+over the Yoruba on it - about 4,900 pages and 6,300 entries - and publishes the
+result.
+
+Until December 2026 that file came ready-made from [Kaikki](https://kaikki.org),
+the site run by wiktextract's authors, which is where this repo gets its name.
+Kaikki has no schedule: its English data stopped at the October 1 snapshot, and
+nothing here noticed for two months. It is still the same software and the same
+file format, so "Kaikki" in the code and below means "wiktextract's output".
 
 But Kaikki's raw JSON is still messy and inconsistent in places - a word's
 "real" spelling isn't always tagged the same way twice, cross-references
@@ -215,156 +221,101 @@ compounds built from it this way).
 each downstream consumer, since (unlike morphemes) they're consumer-shaped
 concerns this repo has no opinion on.
 
-## Dialect synonyms - imported from source, because Kaikki's copy is unrecoverable
+## Reading Wiktionary
 
-Kaikki expands `{{dialect synonyms}}`, renders the resulting table, and
-flattens it to text - so every text run in it (caption, footnotes, body cells)
-arrives as a separate `synonyms` item, cells glued together by a separator. Of
-the 57 corpus entries that had any synonyms, **55 were table dumps**; exactly 2
-had a real synonym.
+`extract/` does what kaikki.org used to do for us, for one language. Nothing runs
+on anyone's computer; `.github/workflows/refresh.yml` does all of it.
 
-The flattened form can't be repaired. The separator is an arbitrary Wiktionary
-page title substituted by an expansion-index desync, and it changes every build:
+| Step | What it does |
+|---|---|
+| `fetch.py` | Downloads the latest finished monthly dump and every daily change file since, from dumps.wikimedia.org. The data is current to noon UTC the day before. The only question put to the wiki itself is which pages were deleted, because no file says. |
+| `load.py` | Keeps the templates, the modules and the pages with Yoruba on them, each at its newest revision, in a small database. |
+| `extract.py` | Runs wiktextract on the Yoruba section of each page, and only that section, so an edit to another language on the page cannot touch us. |
+| `dialects.py` | Writes `data/dialect-synonyms.json`, the source of every dialect table, from the same database. |
 
-| build | `ga` | `inu` | others that build |
-|---|---|---|---|
-| build-6 | `慵` | `SPACE SHUTTLE` | `UNITED ARAB EMIRATES`, `VIFÖ`, `FA`, `T` |
-| build-5 | `礀` | `啀` | `ACCRUAL`, `IPSE DIXIT`, `ROOK` |
-| build-2 | `荙` | `愑` | `PREDICATE`, `BELLY DANCE` |
+Two things differ from Kaikki's output on purpose:
 
-Some are Han ideographs, some plain ASCII, so no character rule catches them.
-The `includes('庽') || length > 50 || includes('. ')` filter this replaced
-missed 277 table items on the real corpus while deleting real content
-(bibliography entries like `T. A. (2021)`, example sentences).
+- **Dialect tables are taken out before parsing** and replaced with a mark, so
+  their cells are never read as synonyms, the real synonyms beside them survive,
+  and we know which entry the page puts each table on.
+- **A relation list on an entry with several meanings stays on the entry.**
+  Kaikki assigns it to one of the meanings, by a guess.
 
-So we read the source instead:
+On the October 1 snapshot, the one Kaikki used, the two gave the same entries,
+the same definitions and the same examples.
 
-- **`src/fetch-dialect-synonyms.mjs`** enumerates `Module:dialect synonyms/yo/*`
-  (140 pages) and downloads them plus the variety metadata page in 3 batched API
-  requests, writing `data/dialect-synonyms.json`. Committed, so builds stay
-  offline and reproducible and a Wiktionary edit shows up as a reviewable diff.
+### When someone edits Wiktionary badly
+
+| What happens | What we do |
+|---|---|
+| An edit removes most of a page's Yoruba | If it is under three days old, read the revision before it. Nearly all such edits are vandalism, or half of a longer job, and are gone within days. If it still stands next Monday, it is taken. |
+| The section moved to another page | Recognised by its definitions, and followed. |
+| A page cannot be read, or a template on it fails | Use last week's entries for that page, for four weeks at most. |
+| A template breaks everywhere, and a whole kind of content empties | `healthCheck.mjs` counts 16 kinds of content against the last release and stops the run if one falls by more than 3%. The last release stays up. |
+| The dumps stop | The run fails if the newest edit is over four days old, or if a day's file is missing. |
+
+A run that stops opens an issue in this repo, and closes it when the next one works.
+
+## Ids that survive an edit
+
+wiktextract names an entry after its page, its part of speech and a hash of its
+first definition, so almost any edit renames it. `src/lib/carryIds.mjs` compares
+each renamed entry with the last release, and gives it back its old id when it is
+plainly the same word: only one thing about it may have changed. All 15 renames
+in the first 31 releases come out right.
+
+`id` is therefore stable, and `provenance.wiktextractId` is what wiktextract calls
+the entry today. The rule does not settle everything. An entry whose first
+definition was replaced outright is published as new, and yorubadict's weekly
+sheet asks a person.
+
+There is no ledger to keep: the last release is the record. That is also why a
+build refuses to run without it.
+
+## What a release holds
+
+| File | |
+|---|---|
+| `entries.json` | The dictionary. |
+| `metadata.json` | `sourceDate` is the day of the newest Wiktionary edit in the data. |
+| `changes.md` | Every entry that is new, gone or changed since the last release, with a link to the edit. |
+| `dialect-synonyms.json` | The dialect tables' source. |
+| `records.jsonl.gz` | wiktextract's own output, from which next week can take a page it cannot read. |
+
+## Dialect synonyms - imported from source
+
+Expanded and flattened to text, a dialect table is unusable: every caption,
+footnote and cell arrives as a separate synonym. So the tables are read from the
+modules that generate them:
+
 - **`src/lib/luaLiteral.mjs`** parses the restricted Lua subset those modules use
   (literals only, max table depth 6). A real parser rather than regexes because
   the variety tree's *depth* carries meaning - family > group > variety >
   subdialect > location - and a data page's region key names the leaf.
 - **`src/lib/dialectSynonyms.mjs`** turns that into `entry.dialectSynonyms`:
   `[{ gloss, senseId, sourcePage, groups: [{ family, group, varieties: [{ name,
-  display, terms: [{ term, gloss, qualifier }], lat, long }] }] }]` - 6,426
-  terms across 138 entries. Datasets are keyed by spelling, so homographs (`ga`
-  verb vs noun) and `id=`-qualified pages (`funfun/white`) are disambiguated by
-  gloss overlap, reusing `glossOverlapScore` from morpheme resolution.
-- **`src/lib/relationDebris.mjs`** then recognises the flattened tables without
-  guesswork: a relation list containing one of the table's own marker strings -
-  caption, footnote fragment, variety-group header, all read from that same
-  metadata module - *is* that table's text, and is dropped whole. Character and
-  length tests survive only as reported diagnostics, never as a drop rule:
-  dropping on non-Latin script would cost four legitimate descendants (Mandarin
-  `阿哥哥`, Japanese `イロコ`/`イディグボ`, Arabic `يُوفِي`) and every Ajami headword.
+  display, terms: [{ term, gloss, qualifier }], lat, long }] }] }]`. Each goes on
+  every entry whose page shows it. One that no page shows is matched by spelling,
+  then by definition.
+- **`src/lib/relationDebris.mjs`** drops a relation list that still holds a
+  table's own caption or headings. It is what is left of the days when that was
+  the only defence, and catches a table written by hand or by a new template.
 
-If the snapshot is missing the build still succeeds and leaves relation lists
-unfiltered, so a fetch outage degrades rather than fails.
+Relation items carry `lang`/`langCode`/`roman`: 311 of 315 `descendants` are not
+Yorùbá (English `dodo`, Nigerian Pidgin `werey`).
 
-Relation items now also carry `lang`/`langCode`/`roman`: 311 of 315
-`descendants` are not Yorùbá (English `dodo`, Nigerian Pidgin `werey`), and
-dropping the language made them render as though they were.
+## Running it
 
-## Usage
+On GitHub: **Actions** → **Refresh the lexicon from Wiktionary** → **Run
+workflow**. Turn **publish** off for a trial: nothing is released, and the files
+and the list of changes are on the run's page. "Accept a fall in content" is for
+a stop by the health check that you have looked into and agree with.
 
-```
-npm run build              # data/sample.jsonl -> dist/entries.json + dist/metadata.json
-npm run build:sample       # explicit alias for the above
-npm run fetch:dialects     # refresh data/dialect-synonyms.json from Wiktionary
-node src/normalize.mjs path/to/dictionary-Yoruba.jsonl --source-date=2026-07-06
-npm test                   # node --test - runs against both a synthetic
-                            # fixture and (if present as a sibling checkout)
-                            # the real corpus in ../yorubadict/data/
-```
-
-Real end-to-end run, exactly what the scheduled workflow does:
+After changing the code, or the versions in `extract/requirements.txt`, do a trial
+run first and read its list of changes.
 
 ```
-curl -fsSL "https://kaikki.org/dictionary/Yoruba/kaikki.org-dictionary-Yoruba.jsonl" -o data/dictionary-Yoruba.jsonl
-node src/normalize.mjs data/dictionary-Yoruba.jsonl --source-date="$(date -u +%F)"
-# -> dist/entries.json, dist/metadata.json
+npm test                                  # the JavaScript half
+python -m unittest discover -s extract    # the Python half
+npm run build                             # data/sample.jsonl -> dist/
 ```
-
-## How to trigger a real run / test it end-to-end
-
-The workflow (`.github/workflows/refresh.yml`) runs automatically every
-Monday, but you don't have to wait for that to test it:
-
-1. On GitHub, open this repo → **Actions** tab → **Refresh Kaikki lexicon**
-   (in the left sidebar) → **Run workflow** button (top right) → **Run
-   workflow** again to confirm. That's a manual trigger of the same
-   `workflow_dispatch` event the schedule uses.
-2. Watch the run: each step (fetch → sanity-check → normalize → publish)
-   shows its own log; the sanity-check step in particular prints the
-   fetched file's size/line count so you can see it's real data, not an
-   error page.
-3. On success, check this repo's **Releases** page (right sidebar on the
-   repo's main page, or `github.com/<org>/kaikki-yoruba/releases`) - a new
-   release tagged `build-<N>` should appear with `entries.json` and
-   `metadata.json` attached. That's the actual deliverable - download those
-   two files to confirm, or open `metadata.json` directly to see the run's
-   stats.
-
-If you have the `gh` CLI installed locally (it isn't available in this
-dev environment, so this hasn't been exercised): `gh workflow run
-refresh.yml` triggers the same thing from a terminal, and `gh run watch`
-follows the live log.
-
-## Status
-
-Normalizer lifted and extended, verified against both the 16-record sample
-fixture and the real 6,273-record corpus (found 3,843 entries with real
-`etymologyTemplates` data, 386 senses with real `altOf` cross-references,
-1,334 real component-decomposition templates - `compound`/`com`/
-`compound+`/`reduplication`/`blend` - among them). Etymology-morpheme
-extraction + resolution (`etymologyMorphemes`/`usedInCompounds`) verified
-against the real corpus too, with an exact parity check against
-`yorubadict`'s own independently-run pipeline for known examples
-(`àmọ̀tẹ́kùn`'s 5-morpheme decomposition, `mọ̀` "to know"'s 34 real
-`usedInCompounds`, `Mọgbà`'s `gbà` morpheme correctly gloss-tiebreaking to
-the "to accept" sense) - byte-identical results.
-
-Sense-level relation lists added and verified against the real corpus: 11,084
-items in the source, 9,346 surviving the table-text filter, across 3,655
-senses on 3,338 records - 53% of the dictionary. The `deriveEntryId` refactor
-that made room for it (reading the raw record rather than the normalized
-senses, so the drop reporter can be built first) was checked by diffing the
-whole artifact before and after: the entry-id set is identical and no
-pre-existing field changed on any of the 6,272 entries. 52/52 tests passing
-(`node --test`).
-
-**Resolved since the initial scaffold**: the fetch URL is confirmed live -
-`https://kaikki.org/dictionary/Yoruba/kaikki.org-dictionary-Yoruba.jsonl`
-(linked from `https://kaikki.org/dictionary/Yoruba/index.html`), verified
-by actually downloading it and running it through `src/normalize.mjs`
-end-to-end (6,273 records, 0 parse errors, real `etymologyTemplates`/
-`altOf` data present). kaikki.org's own page marks this specific link
-"DEPRECATED - will be removed in the near future" - if the scheduled
-workflow starts failing, check
-<https://kaikki.org/dictionary/Yoruba/index.html> and
-<https://kaikki.org/dictionary/rawdata.html> for its replacement before
-assuming it's transient. The workflow's fetch step is followed by a
-sanity-check step (file size/line count bounds, first-record shape check)
-before normalizing - verified locally to correctly pass on the real file
-and correctly fail on a truncated/error-page-sized response and on a
-right-sized-but-wrong-shape response. The `contents: write` permission the
-release-publish step needs is declared directly in the workflow file, not
-left to a repo settings default.
-
-**Open items, not yet resolved:**
-- **`yorubadict` not yet integrated as a consumer.** Its build still runs
-  its own parser/normalizer/relationships pipeline rather than downloading
-  this repo's published artifact - it independently carries its own copy of
-  `extractEtymologyMorphemes`/the morpheme-resolution logic (kept in sync
-  with this repo's version by hand for now), which this repo's own addition
-  above is meant to eventually replace once that retargeting happens.
-  `yoruba_student_dict_platform`'s `ingest/` *is* integrated (downloads the
-  latest release by default) and has been retargeted to read
-  `etymologyMorphemes` from here instead of re-deriving it.
-- **The workflow itself hasn't had a real scheduled/dispatched run yet** -
-  the fetch+sanity-check+normalize chain was verified by running each part
-  locally (see "Status" above), not by an actual GitHub Actions execution.
-  See "How to trigger a real run" above.

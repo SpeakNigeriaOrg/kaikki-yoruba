@@ -172,6 +172,7 @@ def main():
     w = Wtp(db_path=db, lang_code="en", quiet=True)
     sql = w.db_conn
     sql.execute("PRAGMA synchronous=OFF")
+    sql.execute("PRAGMA cache_size=-400000")
     sql.executescript("""
         CREATE TABLE source(title PRIMARY KEY, namespace_id, page_id, revision, edited);
         CREATE INDEX source_page ON source(page_id);
@@ -194,6 +195,7 @@ def main():
         for part in in_order(pool, read_blocks, jobs, workers * 2):
             for row in part:
                 put(*row)
+        sql.commit()
         say(f"dump: kept {sql.execute('SELECT count(*) FROM source').fetchone()[0]} pages")
 
         begun, edits = set(), 0
@@ -218,6 +220,7 @@ def main():
                     put(title, ns, pid, rev, ts, redirect, model, plain)
                 elif before:
                     drop(title)
+            sql.commit()
     say(f"daily files: {edits} page edits")
 
     gone = [t for (t, edited) in sql.execute("SELECT title, edited FROM source").fetchall() if src["deleted"].get(t, "") > edited]
