@@ -11,3 +11,9 @@ data/*.jsonl.gz
 node_modules/
 *.log
 .DS_Store
+
+# What a run downloads and produces.
+wiktionary/
+last/
+records.*
+__pycache__/

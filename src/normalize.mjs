@@ -34,16 +34,30 @@ import { normalizeRecords } from './lib/normalizer.mjs';
 import { resolveMorphemeRelationships } from './lib/morphemeResolution.mjs';
 import { attachDialectSynonyms, buildDialectSets, parseVarietyMetadata } from './lib/dialectSynonyms.mjs';
 import { buildTableMarkers, EMPTY_MARKERS } from './lib/relationDebris.mjs';
+import { carryIds } from './lib/carryIds.mjs';
+import { checkHealth } from './lib/healthCheck.mjs';
+import { reportChanges } from './lib/changeReport.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 
 const args = process.argv.slice(2);
 const positional = args.filter((a) => !a.startsWith('--'));
-const sourceDateArg = args.find((a) => a.startsWith('--source-date='));
-const sourceDate = sourceDateArg ? sourceDateArg.split('=')[1] : null;
+const option = (name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) || null;
+// The last release's entries.json. The scheduled build always has it: ids are
+// carried forward from it and the health check compares against it.
+const previousPath = option('previous');
+// extract.py's report and load.py's source.json, for metadata and change report.
+const extraction = readJson(option('extraction'));
+const source = readJson(option('source'));
+// For a fall in content someone has looked at and accepts.
+const allowFall = args.includes('--allow-fall');
 
 const inputPath = positional[0] ? path.resolve(process.cwd(), positional[0]) : path.join(rootDir, 'data', 'sample.jsonl');
+
+function readJson(file) {
+  return file ? JSON.parse(readFileSync(path.resolve(process.cwd(), file), 'utf8')) : {};
+}
 
 const outDir = path.join(rootDir, 'dist');
 const outEntriesPath = path.join(outDir, 'entries.json');
@@ -92,6 +106,10 @@ function main() {
     markers: dialectMetadata ? buildTableMarkers(dialectMetadata) : EMPTY_MARKERS,
     onTableText: (drop) => tableTextDrops.push(drop),
   });
+  // Before anything refers to an entry by id.
+  const previous = previousPath ? Object.values(readJson(previousPath)) : [];
+  const carried = carryIds(entries, previous);
+
   const droppedFields = new Map();
   for (const drop of tableTextDrops) droppedFields.set(drop.field, (droppedFields.get(drop.field) || 0) + 1);
   console.log(
@@ -111,17 +129,40 @@ function main() {
     console.log(`      ambiguous: ${amb.page} -> ${amb.chose} (of ${amb.candidates.length}, gloss overlap ${amb.glossOverlap})`);
   }
 
+  const health = previous.length ? checkHealth(entries, previous) : null;
+  mkdirSync(outDir, { recursive: true });
+  if (health) {
+    const { markdown, changed } = reportChanges({ entries, previous, ...carried, health, extraction, source });
+    writeFileSync(path.join(outDir, 'changes.md'), markdown);
+    console.log(
+      `      since the last release: ${carried.added.length} new, ${carried.gone.length} gone, ` +
+        `${changed.length} changed, ${carried.renamed.length} kept their id`
+    );
+    if (health.fell.length && !allowFall) {
+      console.error(
+        `\nBuild failed: far less than last week of ${health.fell
+          .map((k) => `${k} (${health.before[k]} -> ${health.now[k]})`)
+          .join(', ')}.\nA template on Wiktionary or the extraction has probably broken. dist/changes.md has the\n` +
+          'detail. If the fall is real, run the workflow by hand with "accept a fall in content".'
+      );
+      process.exit(1);
+    }
+  }
+
   // Entries are shipped as an id-keyed object for O(1) lookup, matching
   // yorubadict's own convention for its equivalent artifact.
   const entriesById = Object.fromEntries(entries.map((e) => [e.id, e]));
   const entriesJson = JSON.stringify(entriesById);
 
-  mkdirSync(outDir, { recursive: true });
+  if (Object.keys(entriesById).length !== entries.length) throw new Error('two entries share an id');
   writeFileSync(outEntriesPath, entriesJson);
 
   const metadata = {
     generatedAt: new Date().toISOString(),
-    sourceDate,
+    // The day of the newest Wiktionary edit in the data - not of the download,
+    // which said nothing about how old the data was.
+    sourceDate: source.newestEdit ? source.newestEdit.slice(0, 10) : null,
+    dump: source.dump ?? null,
     sourceFile: path.basename(inputPath),
     recordCount: entries.length,
     parseErrorCount: parseErrors.length,

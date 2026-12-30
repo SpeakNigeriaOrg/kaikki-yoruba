@@ -7,7 +7,6 @@
   "scripts": {
     "build": "node src/normalize.mjs",
     "build:sample": "node src/normalize.mjs data/sample.jsonl",
-    "fetch:dialects": "node src/fetch-dialect-synonyms.mjs",
     "test": "node --test"
   },
   "engines": {

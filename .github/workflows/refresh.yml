@@ -1,24 +1,37 @@
-name: Refresh Kaikki lexicon
+name: Refresh the lexicon from Wiktionary
+
+# Reads Wiktionary itself: its monthly dump, plus the daily files of everything
+# edited since, up to noon UTC yesterday. Runs wiktextract over the Yoruba
+# sections and publishes the result as a release, three hours before yorubadict's
+# own weekly refresh picks it up. Nothing here depends on kaikki.org, whose
+# English data stood still for two months in autumn 2026 without a word.
 
 on:
   schedule:
-    # Weekly - matches kaikki.org's own "updated regularly (usually at
-    # least once a week)" cadence for its main English-Wiktionary-based
-    # extraction (which dictionary-Yoruba.jsonl is filtered from).
     - cron: '0 6 * * 1'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a release (off = a trial run; the files are attached to the run)
+        type: boolean
+        default: true
+      accept_fall:
+        description: Accept a fall in content that stopped an earlier run
+        type: boolean
+        default: false
+
+concurrency: refresh
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    # Explicit, scoped to this job: the default GITHUB_TOKEN is read-only
-    # unless a repo/org's default workflow permissions are set to
-    # read/write - declaring it here means this workflow requests exactly
-    # what it needs (contents: write, for the release publish step below)
-    # regardless of that default, rather than depending on someone
-    # remembering to flip a repo settings toggle.
+    timeout-minutes: 90
     permissions:
-      contents: write
+      contents: write # the release
+      issues: write # the one issue that says a run stopped
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LATEST: https://github.com/${{ github.repository }}/releases/latest/download
     steps:
       - uses: actions/checkout@v7
 
@@ -26,102 +39,92 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Fetch latest Yoruba-filtered Kaikki extract
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: extract/requirements.txt
+
+      - name: Run the tests
         run: |
-          # Confirmed live 2026-07-11: this is kaikki.org's own per-word/
-          # per-language JSONL download for Yoruba (linked from
-          # https://kaikki.org/dictionary/Yoruba/index.html), NOT the
-          # per-language "editions" pattern (downloads/[lang]/[lang]-
-          # extract.jsonl), which is for separate non-English-Wiktionary
-          # editions and doesn't include Yoruba at all. This is the exact
-          # same file both yoruba-student-dict's and yorubadict's existing
-          # dictionary-Yoruba.jsonl snapshots were manually downloaded from
-          # (byte count matches almost exactly).
-          #
-          # kaikki.org's own page marks this specific link "DEPRECATED -
-          # will be removed in the near future" in favor of a raw
-          # wiktextract-dump-based pipeline - if this step starts failing,
-          # check https://kaikki.org/dictionary/Yoruba/index.html and
-          # https://kaikki.org/dictionary/rawdata.html for its replacement
-          # before assuming it's a transient error.
-          curl -fsSL --max-time 120 \
-            "https://kaikki.org/dictionary/Yoruba/kaikki.org-dictionary-Yoruba.jsonl" \
-            -o data/dictionary-Yoruba.jsonl
+          node --test
+          pip install -q -r extract/requirements.txt
+          # A word list wiktextract would otherwise fetch by itself, silently.
+          python -m nltk.downloader brown
+          python -m unittest discover -s extract
 
-      - name: Sanity-check the fetched extract before normalizing
+      # Ids are carried forward from the last release and the health check
+      # compares against it, so a build without it must not go ahead: every
+      # renamed entry would quietly take its new id.
+      - name: Get the last release
         run: |
-          set -euo pipefail
-          size=$(wc -c < data/dictionary-Yoruba.jsonl)
-          lines=$(wc -l < data/dictionary-Yoruba.jsonl)
-          echo "Fetched ${size} bytes, ${lines} lines"
+          mkdir -p last
+          curl -fsSL --retry 5 -o last/entries.json "$LATEST/entries.json"
+          # Absent only from releases made before this extraction existed.
+          curl -fsSL --retry 5 -o last/records.jsonl.gz "$LATEST/records.jsonl.gz" || rm -f last/records.jsonl.gz
 
-          # A live endpoint returning 200 doesn't guarantee real content -
-          # an error page, an empty response, or a format change would
-          # otherwise flow straight into normalize.mjs and either crash
-          # confusingly or (worse) silently publish a near-empty artifact.
-          # Bounds are generous (current real file: ~10.7 MB, 6,273 lines)
-          # so a real future data-size change doesn't false-positive.
-          if [ "$size" -lt 5000000 ]; then
-            echo "::error::Fetched file is suspiciously small (${size} bytes) - refusing to normalize"
-            exit 1
-          fi
-          if [ "$lines" -lt 3000 ]; then
-            echo "::error::Fetched file has suspiciously few lines (${lines}) - refusing to normalize"
-            exit 1
-          fi
+      - name: Download Wiktionary's dump and daily changes
+        run: python -u extract/fetch.py wiktionary
 
-          node -e "
-            const fs = require('node:fs');
-            const first = fs.readFileSync('data/dictionary-Yoruba.jsonl', 'utf8').split('\n').find(Boolean);
-            const record = JSON.parse(first);
-            if (!record.word || !record.lang_code) {
-              console.error('First record is missing expected fields (word/lang_code) - format may have changed');
-              process.exit(1);
-            }
-          "
+      - name: Load the pages that matter
+        run: python -u extract/load.py wiktionary
 
-      # Wiktionary's dialect tables are read from source rather than salvaged
-      # from Kaikki's flattened rendering of them (src/lib/relationDebris.mjs
-      # explains why the flattened form is unrecoverable). Failure here is
-      # non-fatal: normalize.mjs falls back to the committed snapshot, and with
-      # no snapshot at all it leaves relation lists unfiltered, as before.
-      - name: Refresh the Wiktionary dialect-synonym snapshot
-        continue-on-error: true
-        run: node src/fetch-dialect-synonyms.mjs
-
-      - name: Sanity-check the dialect snapshot
+      - name: Read every Yoruba section
         run: |
-          set -euo pipefail
-          node -e "
-            const fs = require('node:fs');
-            const file = 'data/dialect-synonyms.json';
-            if (!fs.existsSync(file)) {
-              console.log('::warning::No dialect snapshot - relation lists will not be filtered');
-              process.exit(0);
-            }
-            const snapshot = JSON.parse(fs.readFileSync(file, 'utf8'));
-            // Currently 140. A collapse toward zero means the module was moved
-            // or renamed upstream, which would silently stop both the import
-            // and the table filtering that depends on its marker strings.
-            if (snapshot.pages.length < 100) {
-              console.error('Only ' + snapshot.pages.length + ' dialect data pages - the module may have moved');
-              process.exit(1);
-            }
-            if (!/export\.varieties/.test(snapshot.metadataContent)) {
-              console.error('Metadata module has no export.varieties - format may have changed');
-              process.exit(1);
-            }
-          "
+          python -u extract/extract.py wiktionary records.jsonl $([ -f last/records.jsonl.gz ] && echo --last last/records.jsonl.gz)
+          python extract/dialects.py wiktionary data/dialect-synonyms.json
+          gzip -9 -k records.jsonl
 
-      - name: Normalize
-        run: node src/normalize.mjs data/dictionary-Yoruba.jsonl --source-date="$(date -u +%F)"
+      - name: Normalize, carry ids forward, compare with the last release
+        env:
+          ACCEPT: ${{ inputs.accept_fall && '--allow-fall' || '' }}
+        run: |
+          node src/normalize.mjs records.jsonl --previous=last/entries.json \
+            --extraction=records.report.json --source=wiktionary/source.json $ACCEPT
 
-      - name: Publish canonical artifact
+      - name: Say what changed
+        if: always()
+        run: '[ ! -f dist/changes.md ] || head -c 900000 dist/changes.md >> "$GITHUB_STEP_SUMMARY"'
+
+      - name: Keep the files with the run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: |
+            dist/
+            records.jsonl.gz
+            records.report.json
+            wiktionary/source.json
+            data/dialect-synonyms.json
+          retention-days: 30
+
+      - name: Publish the release
+        if: github.event_name == 'schedule' || inputs.publish
         uses: softprops/action-gh-release@v3
         with:
           tag_name: build-${{ github.run_number }}
-          name: Kaikki Yoruba build ${{ github.run_number }}
+          name: Yoruba lexicon build ${{ github.run_number }}
+          fail_on_unmatched_files: true
           files: |
             dist/entries.json
             dist/metadata.json
+            dist/changes.md
             data/dialect-synonyms.json
+            records.jsonl.gz
+
+      - name: Tell a person if the scheduled run stopped
+        if: always() && github.event_name == 'schedule'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STATUS: ${{ job.status }}
+        run: |
+          TITLE="The weekly refresh stopped"
+          OPEN=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ "$STATUS" = success ]; then
+            [ -z "$OPEN" ] || gh issue close "$OPEN" -R "$GITHUB_REPOSITORY" --comment "Working again: $RUN_URL"
+          elif [ -n "$OPEN" ]; then
+            gh issue comment "$OPEN" -R "$GITHUB_REPOSITORY" --body "Stopped again: $RUN_URL"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --body "The last good release is still in use, so nothing is broken, but the dictionary is not getting new Wiktionary edits. The failed step says why: $RUN_URL"
+          fi

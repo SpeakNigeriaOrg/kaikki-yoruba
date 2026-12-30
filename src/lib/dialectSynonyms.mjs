@@ -12,8 +12,7 @@
 // title as separator. The result is unusable (see relationDebris.mjs), while
 // the data behind it is perfectly structured. So we read the source.
 //
-// This module is pure: fetching lives in src/fetch-dialect-synonyms.mjs, which
-// writes the snapshot these functions consume.
+// This module is pure: extract/dialects.py writes the snapshot it consumes.
 
 import { parseLuaModule, stripWikiLinks } from './luaLiteral.mjs';
 import { glossOverlapScore } from './morphemeResolution.mjs';
@@ -231,9 +230,32 @@ export function attachDialectSynonyms(entries, sets) {
   // distinguish "absent" from "none" (matching resolveMorphemeRelationships).
   for (const entry of entries) entry.dialectSynonyms = [];
 
-  const report = { attached: 0, datasets: sets.length, unmatched: [], ambiguous: [] };
+  const report = { attached: 0, datasets: sets.length, placedByPage: 0, unmatched: [], ambiguous: [] };
+
+  // The page itself says which entry a table belongs to: it is written under
+  // one. That settles it, for every entry that shows it.
+  const shownOn = new Map();
+  for (const entry of entries) {
+    for (const { word, id } of entry.dialectTables || []) {
+      const key = id ? `${word}/${id}` : word;
+      if (key) shownOn.set(key, (shownOn.get(key) || new Set()).add(entry));
+    }
+    delete entry.dialectTables;
+  }
 
   for (const set of sets) {
+    const shown = shownOn.get(set.senseId ? `${set.term}/${set.senseId}` : set.term);
+    if (shown) {
+      for (const entry of shown) {
+        entry.dialectSynonyms.push({ gloss: set.gloss, senseId: set.senseId, sourcePage: set.sourcePage, groups: set.groups });
+      }
+      report.attached += 1;
+      report.placedByPage += 1;
+      continue;
+    }
+
+    // A table no page shows yet, or data without the page's own word for it:
+    // by spelling, and by definition where the spelling is shared.
     const candidates = bySpelling.get(set.term) || [];
     if (candidates.length === 0) {
       report.unmatched.push({ page: set.sourcePage, term: set.term });

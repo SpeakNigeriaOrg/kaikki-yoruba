@@ -1,0 +1,6 @@
+# Pinned: a change in the extraction software changes the data as surely as a
+# Wiktionary edit does, so it moves only when someone moves it. After changing a
+# line here, run the workflow with publish off and read its change report.
+wikitextprocessor @ git+https://github.com/tatuylonen/wikitextprocessor.git@76598f8b5db371f2b7c87d438dc20924c3118717
+wiktextract @ git+https://github.com/tatuylonen/wiktextract.git@859b68591078534f3e7b198e80e770f53e023709
+numpy

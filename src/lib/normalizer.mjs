@@ -300,6 +300,9 @@ function extractRelationList(list, markers, onTableText) {
 
 let idCounter = 0;
 
+const firstSenseId = (record) =>
+  (Array.isArray(record.senses) ? record.senses : []).find((s) => s.id)?.id ?? null;
+
 // Reads the RAW record rather than the normalized senses, so the id is
 // available before extractSenses runs. That ordering matters: extractSenses now
 // needs a reporter closure that names the entry it is reporting about, and the
@@ -308,11 +311,10 @@ let idCounter = 0;
 // copies across verbatim as `sense.id || null`, so both spellings pick the same
 // sense and produce the same string.
 function deriveEntryId(record) {
-  // Prefer the first sense's Kaikki-assigned id: it's already a stable,
-  // source-derived identifier that doesn't depend on our own spelling
-  // normalization decisions.
-  const firstSenseId = (Array.isArray(record.senses) ? record.senses : []).find((s) => s.id)?.id;
-  if (firstSenseId) return firstSenseId;
+  // The first sense's id: source-derived, and free of our own spelling
+  // decisions. Not stable - see carryIds.mjs, which makes it so.
+  const id = firstSenseId(record);
+  if (id) return id;
 
   // Fallback for records with no sense id at all (shouldn't normally
   // happen with Kaikki data, but the pipeline must not crash on it).
@@ -369,9 +371,18 @@ export function normalizeRecord(record, index, options = {}) {
     hypernyms: relation(record.hypernyms, 'hypernyms'),
     forms: allForms(canonicalForm.value),
     provenance: {
-      source: 'kaikki',
+      source: record.source ? 'wiktionary' : 'kaikki',
       sourceLineIndex: index,
+      // What the extraction calls this entry, before carryIds.mjs gives it the
+      // id it is published under. Next week's build compares against this.
+      wiktextractId: firstSenseId(record),
+      // The page and revision it was read from: page, pageId, revision, edited,
+      // and held when an older revision was read on purpose (extract/extract.py).
+      ...(record.source || {}),
     },
+    // Which dialect tables the page shows on this entry or one of its meanings.
+    // Consumed and removed by attachDialectSynonyms.
+    dialectTables: [record, ...(record.senses || [])].flatMap((o) => o.dialect_tables || []),
   };
 
   return entry;
