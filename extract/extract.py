@@ -41,6 +41,35 @@ HOLD_HOURS = 72
 KEEP_DAYS = 28
 
 
+FRAME = re.compile(r'<div class="NavFrame"[^>]*>\s*<div class="NavHead"[^>]*>(?P<title>[^\n]*Yoruba varieties[^\n]*)</div>\s*<div class="NavContent"[^>]*>\s*(?P<table>\{\|.*?\n\|\})\s*</div>\s*</div>', re.S)
+
+
+def typed_table(title, table):
+    """A dialect table typed out by hand rather than made by the template, as on
+    fifteen pages in 2026. Same columns: family, group, variety, words, with the
+    first two spanning rows."""
+    plain = lambda s: re.sub(r"'{2,}|\[\[(?:[^|\]]*\|)?([^\]]*)\]\]", lambda m: m[1] or "", s).strip()
+    family = group = None
+    groups = []
+    for row in re.split(r"\n\|-[^\n]*", table)[1:]:
+        cells = [re.sub(r'^\s*(?:[\w-]+="[^"]*"\s*)+\|', "", c).strip() for c in re.split(r"\n\|(?!\})", row.removesuffix("\n|}"))[1:]]
+        if len(cells) not in (2, 3, 4):
+            continue
+        if len(cells) == 4:
+            family = plain(cells[0])
+        if len(cells) >= 3:
+            group = plain(cells[-3])
+        words = [(m[3] or m[2]).strip() for m in re.finditer(r"\{\{(l|l-self|m)\|yo\|([^{}|]+)(?:\|([^{}|=]*))?[^{}]*\}\}", cells[-1])]
+        if not words:
+            continue
+        if not groups or (groups[-1]["family"], groups[-1]["group"]) != (family, group):
+            groups.append({"family": family, "group": group, "varieties": []})
+        name = plain(cells[-2])
+        groups[-1]["varieties"].append({"name": name, "display": name, "variety": name, "subdialect": None, "lat": None, "long": None, "terms": [{"term": w, "gloss": None, "qualifier": None} for w in words]})
+    gloss = re.search(r"\(([^()]*)\)", plain(title))
+    return {"gloss": gloss[1] if gloss else None, "groups": groups}
+
+
 def take_out_tables(text):
     """Swap each generated table for a mark, so that its cells are never read as
     a list of synonyms and its place on the page is kept."""
@@ -58,6 +87,7 @@ def take_out_tables(text):
             return m[0]
         return mark({"word": plain[1], **({"id": named["id"]} if named.get("id") else {})})
 
+    text = FRAME.sub(lambda m: "\n" + mark({"typed": typed_table(m["title"], m["table"])}) + "\n", text)
     text = ASPECTS.sub(lambda m: mark({"template": "yo-aspects"}), text)
     return TABLE.sub(dialect, text), tables
 
@@ -159,8 +189,8 @@ def last_release(path):
 def keep_last(last, today):
     """The last release's entries for a page this build could not read properly,
     or None. Four weeks at most: by then the page has really changed."""
-    if not last:
-        return None
+    if not last or last[0]["source"].get("failed"):
+        return None  # it was no better then: the page itself is wrong
     since = last[0]["source"].get("keptSince") or today
     if (dt.date.fromisoformat(today) - dt.date.fromisoformat(since)).days > KEEP_DAYS:
         return None
@@ -262,6 +292,9 @@ def main():
             instead = keep_last(last.get(t), now.date().isoformat()) if problem or failed else None
             if instead:
                 kept.append(t)
+            elif failed:
+                for r in got:
+                    r["source"]["failed"] = True
             records += instead or got
             if problem:
                 problems[t] = problem

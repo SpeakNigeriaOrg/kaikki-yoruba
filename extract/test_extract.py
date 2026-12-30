@@ -51,6 +51,7 @@ class KeepLast(unittest.TestCase):
         self.assertEqual(keep_last(page(keptSince="2026-12-14"), "2026-12-28")[0]["source"]["keptSince"], "2026-12-14")
         self.assertIsNone(keep_last(page(keptSince="2026-11-20"), "2026-12-28"))
         self.assertIsNone(keep_last([], "2026-12-28"))
+        self.assertIsNone(keep_last(page(failed=True), "2026-12-28"))
 
 
 class Tables(unittest.TestCase):
@@ -60,6 +61,21 @@ class Tables(unittest.TestCase):
         record = {"senses": [{"synonyms": [{"word": "DIALECTTABLE0"}, {"word": "àlà"}]}]}
         put_tables_back(record, tables)
         self.assertEqual(record["senses"][0], {"synonyms": [{"word": "àlà"}], "dialect_tables": [{"word": "funfun", "id": "white"}]})
+
+    def test_a_table_typed_by_hand_is_read(self):
+        row = lambda *cells: "|-\n" + "".join(f'| style="x" | {c}\n' for c in cells)
+        page = (
+            """{{syn|yo|àrè}}\n<div class="NavFrame" style="width:350px">\n<div class="NavHead" style="x">'''Yoruba varieties (stranger)'''</div>\n<div class="NavContent">\n{| class="wikitable"\n! Family\n"""
+            + row("'''Proto-Yoruba'''", "'''Central Yoruba'''", "'''[[Ekiti|Èkìtì]]'''", "{{l-self|yo|ògbèrè}}")
+            + row("[[Ifẹ|Ifẹ̀]]", "-")
+            + row("Northwest Yoruba", "[[Awori|Àwórì]]", "{{l-self|yo|àjòjì}}, {{l|yo|àjèjì}}")
+            + "|}\n</div></div>\n\n====Derived terms===="
+        )
+        text, tables = take_out_tables(page)
+        self.assertEqual(text, "{{syn|yo|àrè}}\n\n* DIALECTTABLE0\n\n\n====Derived terms====")
+        got = [(g["family"], g["group"], v["name"], [t["term"] for t in v["terms"]]) for g in tables[0]["typed"]["groups"] for v in g["varieties"]]
+        self.assertEqual(got, [("Proto-Yoruba", "Central Yoruba", "Èkìtì", ["ògbèrè"]), ("Proto-Yoruba", "Northwest Yoruba", "Àwórì", ["àjòjì", "àjèjì"])])
+        self.assertEqual(tables[0]["typed"]["gloss"], "stranger")
 
     def test_another_language_is_left(self):
         self.assertEqual(take_out_tables("{{dialect synonyms|zh|x}}"), ("{{dialect synonyms|zh|x}}", []))

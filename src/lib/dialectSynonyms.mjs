@@ -230,13 +230,18 @@ export function attachDialectSynonyms(entries, sets) {
   // distinguish "absent" from "none" (matching resolveMorphemeRelationships).
   for (const entry of entries) entry.dialectSynonyms = [];
 
-  const report = { attached: 0, datasets: sets.length, placedByPage: 0, unmatched: [], ambiguous: [] };
+  const report = { attached: 0, datasets: sets.length, placedByPage: 0, typedByHand: 0, unmatched: [], ambiguous: [] };
 
   // The page itself says which entry a table belongs to: it is written under
   // one. That settles it, for every entry that shows it.
   const shownOn = new Map();
   for (const entry of entries) {
-    for (const { word, id } of entry.dialectTables || []) {
+    for (const { word, id, typed } of entry.dialectTables || []) {
+      // Typed out on the page by hand, so the page is the only source there is.
+      if (typed?.groups.length) {
+        entry.dialectSynonyms.push({ gloss: typed.gloss, senseId: null, sourcePage: entry.headword, groups: typed.groups });
+        report.typedByHand += 1;
+      }
       const key = id ? `${word}/${id}` : word;
       if (key) shownOn.set(key, (shownOn.get(key) || new Set()).add(entry));
     }
