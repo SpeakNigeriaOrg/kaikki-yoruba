@@ -187,3 +187,13 @@ test('every entry gets the field, and an unmatched dataset is reported not dropp
   assert.equal(report.unmatched.length, 1);
   assert.equal(report.unmatched[0].term, 'ilé');
 });
+
+test('a table goes on every entry whose page shows it, whatever the definitions suggest', () => {
+  const make = (id, tables) => ({ id, headword: 'funfun', canonicalForm: { value: 'funfun' }, senses: [{ glosses: ['white'] }], dialectTables: tables });
+  const entries = [make('noun', []), make('adj', [{ word: 'funfun', id: 'white' }]), { ...make('variant', [{ word: 'funfun', id: 'white' }]), headword: 'hunhun' }];
+  const { sets } = buildDialectSets([pageByTitle.get('Module:dialect synonyms/yo/funfun/white')], metadata);
+  const report = attachDialectSynonyms(entries, sets);
+  assert.deepEqual(entries.map((e) => e.dialectSynonyms.length), [0, 1, 1]);
+  assert.equal(report.placedByPage, 1);
+  assert.ok(entries.every((e) => !('dialectTables' in e)), 'the mark is not published');
+});
