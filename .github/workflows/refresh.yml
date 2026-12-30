@@ -48,7 +48,7 @@ jobs:
       - name: Run the tests
         run: |
           node --test
-          pip install -q -r extract/requirements.txt
+          pip install -q --no-deps -r extract/requirements.txt
           # A word list wiktextract would otherwise fetch by itself, silently.
           python -m nltk.downloader brown
           python -m unittest discover -s extract

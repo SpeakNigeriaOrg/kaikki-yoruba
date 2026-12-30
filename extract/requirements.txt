@@ -1,6 +1,38 @@
-# Pinned: a change in the extraction software changes the data as surely as a
-# Wiktionary edit does, so it moves only when someone moves it. After changing a
-# line here, run the workflow with publish off and read its change report.
+# Everything is pinned and installed with --no-deps. A change in the extraction
+# software changes the data as surely as a Wiktionary edit does, so it moves only
+# when someone moves it. wiktextract itself asks for whatever wikitextprocessor
+# is newest that day, which is why its own list of requirements is not used.
+#
+# To update: change the two commits (keep them from the same day), run the
+# workflow with publish off, and read the change report on the run's page.
 wikitextprocessor @ git+https://github.com/tatuylonen/wikitextprocessor.git@76598f8b5db371f2b7c87d438dc20924c3118717
 wiktextract @ git+https://github.com/tatuylonen/wiktextract.git@859b68591078534f3e7b198e80e770f53e023709
-numpy
+annotated-types==0.9.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+click==8.5.1
+cloudpickle==3.1.3
+dateparser==1.5.1
+defusedxml==0.7.1
+idna==3.22
+joblib==1.6.0
+levenshtein==0.28.0
+lupa==2.9
+lxml==6.2.1
+mediawiki-langcodes==0.2.29
+nltk==3.10.4
+numpy==2.6.0
+psutil==7.2.2
+pydantic==2.14.4
+pydantic-core==2.50.5
+python-dateutil==4.0.0
+pytz==2026.6
+rapidfuzz==4.0.1
+regex==2026.12.32
+requests==2.34.2
+tqdm==4.70.2
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.6
+tzlocal==5.4.5
+urllib3==2.8.1
