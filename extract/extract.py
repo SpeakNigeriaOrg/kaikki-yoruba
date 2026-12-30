@@ -15,6 +15,7 @@ import contextlib
 import datetime as dt
 import gzip
 import hashlib
+import html
 import io
 import json
 import re
@@ -75,6 +76,36 @@ def put_tables_back(record, tables):
                 owner[field] = kept
                 if not kept:
                     del owner[field]
+
+
+def translations(section):
+    """{word: translation} for each word linked on the page with an explicit
+    translation: {{l|yo|ilé ẹjọ́|t=court}} or, in a list, ilé ẹjọ́<t:court>.
+
+    wiktextract reads a relation from its rendered text, where nothing marks
+    "court" as a translation, and may take it for a label. A word that is also
+    linked without that translation is left out: it could be either.
+    """
+    given = collections.defaultdict(list)
+    for m in re.finditer(r"\{\{(?:l|link)\|yo\|([^{}|]+)((?:\|[^{}|]*)*)\}\}", section):
+        t = re.search(r"\|(?:t|4)=([^{}|]+)", m[2])
+        given[m[1].strip()].append(t and t[1])
+    for m in re.finditer(r"\{\{(?:syn|ant|cot|hyper|hypo|synonyms|antonyms|(?:col|der|rel)[\d-]*u?)\|yo((?:[^{}]|\{\{[^{}]*\}\})*)\}\}", section):
+        for arg in re.split(r"\|(?![^\[\]]*\]\])", m[1]):  # not inside [[a|b]]
+            word = re.match(r"\s*([^<=]+?)\s*(?:<|$)", arg)
+            if word:
+                t = re.search(r"<t:([^<>{}]+)>", arg)
+                given[word[1]].append(t and t[1])
+    clean = lambda t: re.sub(r"'{2,}|\[\[(?:[^|\]]*\|)?([^\]]*)\]\]", lambda m: m[1] or "", html.unescape(t)).strip()
+    return {w: clean(ts[0]) for w, ts in given.items() if ts[0] and len(set(ts)) == 1}
+
+
+def fill_translations(record, given):
+    for owner in [record, *record.get("senses", [])]:
+        for field in RELATIONS:
+            for item in owner.get(field, []):
+                if not item.get("english") and item.get("word") in given:
+                    item["english"] = item["translation"] = given[item["word"]]
 
 
 def headword(title):
@@ -180,6 +211,7 @@ def one_page(job):
     title, section, source = job
     word, w = headword(title), ctx.wtp
     text, tables = take_out_tables(section)
+    given = translations(section)
     log = io.StringIO()
     try:
         with contextlib.redirect_stdout(log):
@@ -187,6 +219,7 @@ def one_page(job):
             records = [r for r in parse_page(ctx, word, text) if r.get("lang_code") == "yo"]
         for r in records:
             put_tables_back(r, tables)
+            fill_translations(r, given)
             onto_only_meaning(r)
             r["source"] = source
         problem = None if records else "no entries"

@@ -1,7 +1,7 @@
 import datetime as dt
 import unittest
 
-from extract import definitions, hold, keep_last, moved, put_tables_back, sense_ids, take_out_tables
+from extract import definitions, hold, keep_last, moved, put_tables_back, sense_ids, take_out_tables, translations
 from pages import yoruba_section
 
 NOW = dt.datetime(2026, 12, 28, 6, tzinfo=dt.timezone.utc)
@@ -63,6 +63,15 @@ class Tables(unittest.TestCase):
 
     def test_another_language_is_left(self):
         self.assertEqual(take_out_tables("{{dialect synonyms|zh|x}}"), ("{{dialect synonyms|zh|x}}", []))
+
+
+class Translations(unittest.TestCase):
+    def test_both_ways_of_writing_one(self):
+        page = "* {{l|yo|ilé ẹjọ́|t=[[court]]}}\n{{col3|yo|oúnjẹ sísè<t:cooking>|ìjà}}\n#: {{syn|yo|náwó<t:to '''spend''' [[money#Noun|money]]>}}"
+        self.assertEqual(translations(page), {"ilé ẹjọ́": "court", "oúnjẹ sísè": "cooking", "náwó": "to spend money"})
+
+    def test_a_word_linked_with_and_without_is_left_out(self):
+        self.assertEqual(translations("{{l|yo|ìdá|t=divining}} {{syn|yo|ìdá}}"), {})
 
 
 class Ids(unittest.TestCase):
